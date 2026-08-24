@@ -1,0 +1,4 @@
+# Application log DR backup
+# Runs every night at 02:00
+
+0 2 * * * /opt/scripts/backup-rotate-logs.sh >> /var/log/backup-rotate-logs.log 2>&1
