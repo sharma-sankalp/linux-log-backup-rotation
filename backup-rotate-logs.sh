@@ -1,12 +1,12 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
 # ==============================================================================
 # Application Log Disaster Recovery Backup
 # ==============================================================================
 #
 # Description:
-#   Creates a compressed backup of application logs, uploads the archive to
-#   Amazon S3 for disaster recovery, and removes backups older than 90 days.
+#   Creates a compressed backup of application logs and uploads the archive to
+#   Amazon S3 for disaster recovery. Local backups are retained for 90 days.
 #
 # Author:
 #   Sankalp Sharma
@@ -17,27 +17,63 @@
 # Date:
 #   2026-08-24
 #
+# Requirements:
+#   - Linux
+#   - Bash
+#   - AWS CLI
+#   - tar
+#
 # ==============================================================================
 
-set -e
+set -euo pipefail
+
+# Restrict permissions on newly created backup files.
+umask 077
 
 # Application log directory
 LOG_DIR="/var/log/myapp"
 
-# Local staging directory
+# Local backup/staging directory
 BACKUP_DIR="/var/backups/myapp-logs"
 
-# Remote DR backup location
+# Remote disaster recovery location
 S3_BUCKET="s3://myapp-dr-backups/logs"
 
-# Backup retention period
+# Local backup retention period
 RETENTION_DAYS=90
 
-# Timestamp for unique backup name
-TIMESTAMP=$(date +%Y-%m-%d_%H-%M-%S)
+# Timestamp used to create a unique backup name
+TIMESTAMP=$(date '+%Y-%m-%d_%H-%M-%S')
 
+# Backup archive
 ARCHIVE="$BACKUP_DIR/myapp-logs_${TIMESTAMP}.tar.gz"
 
+
+# ==============================================================================
+# Validate environment
+# ==============================================================================
+
+validate_environment() {
+    if [[ ! -d "$LOG_DIR" ]]; then
+        echo "ERROR: Log directory not found: $LOG_DIR"
+        exit 1
+    fi
+
+    if ! command -v aws >/dev/null 2>&1; then
+        echo "ERROR: AWS CLI is not installed."
+        exit 1
+    fi
+
+    if ! command -v tar >/dev/null 2>&1; then
+        echo "ERROR: tar is not installed."
+        exit 1
+    fi
+}
+
+
+# ==============================================================================
+# Prepare local backup directory
+# ==============================================================================
 
 prepare_backup_dir() {
     if [[ ! -d "$BACKUP_DIR" ]]; then
@@ -47,18 +83,9 @@ prepare_backup_dir() {
 }
 
 
-validate_environment() {
-    if [[ ! -d "$LOG_DIR" ]]; then
-        echo "ERROR: Log directory not found: $LOG_DIR"
-        exit 1
-    fi
-
-    if ! command -v aws &> /dev/null; then
-        echo "ERROR: AWS CLI is not installed."
-        exit 1
-    fi
-}
-
+# ==============================================================================
+# Create compressed backup
+# ==============================================================================
 
 create_backup() {
     tar -czf "$ARCHIVE" \
@@ -70,12 +97,20 @@ create_backup() {
 }
 
 
+# ==============================================================================
+# Upload backup to Amazon S3
+# ==============================================================================
+
 upload_backup() {
     aws s3 cp "$ARCHIVE" "$S3_BUCKET/" --only-show-errors
 
-    echo "Backup uploaded to: $S3_BUCKET"
+    echo "Backup uploaded successfully to: $S3_BUCKET"
 }
 
+
+# ==============================================================================
+# Remove local backups older than retention period
+# ==============================================================================
 
 cleanup_old_backups() {
     echo "Removing local backups older than $RETENTION_DAYS days..."
@@ -85,40 +120,19 @@ cleanup_old_backups() {
         -name "myapp-logs_*.tar.gz" \
         -mtime +"$RETENTION_DAYS" \
         -delete
+
+    echo "Local backup cleanup completed."
 }
 
 
-cleanup_remote_backups() {
-    echo "Removing remote backups older than $RETENTION_DAYS days..."
-
-    # Remove S3 objects older than the retention period.
-    # For large-scale production environments, prefer an S3 Lifecycle Policy.
-    CUTOFF_DATE=$(date -d "$RETENTION_DAYS days ago" +%s)
-
-    aws s3api list-objects-v2 \
-        --bucket "${S3_BUCKET#s3://}" \
-        --prefix "" \
-        --query 'Contents[].[Key,LastModified]' \
-        --output text |
-    while read -r key modified; do
-
-        [[ -z "$key" ]] && continue
-
-        OBJECT_DATE=$(date -d "$modified" +%s)
-
-        if (( OBJECT_DATE < CUTOFF_DATE )); then
-            aws s3 rm "${S3_BUCKET}/${key}" --only-show-errors
-            echo "Deleted old remote backup: $key"
-        fi
-    done
-}
-
+# ==============================================================================
+# Main
+# ==============================================================================
 
 validate_environment
 prepare_backup_dir
 create_backup
 upload_backup
 cleanup_old_backups
-cleanup_remote_backups
 
 echo "Disaster recovery backup completed successfully."
