@@ -1,35 +1,45 @@
 # Linux Application Log Disaster Recovery Backup
 
-A lightweight Bash-based solution for creating nightly, compressed backups of application logs and storing them in remote Amazon S3 storage for disaster recovery, with a 90-day retention policy.
+A lightweight Bash-based solution for creating nightly, compressed backups of application logs and uploading them to Amazon S3 for disaster recovery. Local backup archives are retained for 90 days.
 
 ## Use Case
 
 Production Linux application servers continuously generate logs used for incident investigation and troubleshooting. Keeping the only backup copy on the application server is not a disaster-recovery strategy because a VM, disk, or filesystem failure could destroy both the application and its backups.
 
-This project demonstrates a simple nightly DR backup pattern: application logs are compressed, copied outside the application server's failure domain to Amazon S3, and backups older than **90 days** are automatically removed.
+This project demonstrates a simple nightly DR backup pattern: application logs are compressed and copied to both a local backup directory and Amazon S3. Local backup archives are retained for **90 days**.
 
 ```text
-Application Server
-      |
-      | /var/log/myapp
-      v
-  tar + gzip
-      |
-      v
-Amazon S3 (DR Storage)
-      |
-      v
-90-day retention
+                 Application Server
+                        |
+                        v
+                 /var/log/myapp
+                        |
+                        v
+                  Bash Script
+                        |
+                   tar + gzip
+                        |
+              +---------+---------+
+              |                   |
+              v                   v
+     Local Backup             Amazon S3
+ /var/backups/myapp-logs      DR Storage
+              |
+              v
+       Keep 90 days
+              |
+              v
+     Delete older backups
 ```
 
-The local `/var/backups/myapp-logs` directory is only a staging location. The actual DR copy is stored outside the application server's failure domain.
+The local `/var/backups/myapp-logs` directory keeps backup archives for 90 days. The same backup is uploaded to Amazon S3 so a remote DR copy remains available if the application server or its local storage fails.
 
 ## What the Script Does
 
 * Creates a timestamped `tar.gz` archive of application logs.
 * Uploads the archive to Amazon S3.
 * Removes local staged archives older than 90 days.
-* Removes remote S3 archives older than 90 days. For production AWS environments, an S3 Lifecycle Policy is recommended for this retention step.
+* Does not delete objects from S3; S3 is used as the remote DR destination.
 * Returns a non-zero status when the backup or upload fails.
 
 ## Example Backup Layout
@@ -52,12 +62,10 @@ RETENTION_DAYS=90
 
 Use an IAM role or the organization's approved AWS credential mechanism rather than static access keys.
 
-Required S3 permissions for the example script:
+Required S3 permission for the example script:
 
 ```text
 s3:PutObject
-s3:ListBucket
-s3:DeleteObject
 ```
 
 Restrict access to the required bucket/prefix.
@@ -126,7 +134,7 @@ For production use:
 * Keep backups outside the application server's failure domain.
 * Enable S3 encryption and Block Public Access.
 * Restrict IAM access to the backup prefix.
-* Prefer an S3 Lifecycle Policy for automatic 90-day expiration instead of relying on application-side deletion.
+* If remote retention is also required, configure an S3 Lifecycle Policy independently from the backup script.
 * Consider Versioning/Object Lock where immutability is required.
 * Consider cross-region replication for critical workloads.
 * Alert when the scheduled backup fails.
